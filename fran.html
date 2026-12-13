@@ -28,6 +28,8 @@
   .mira::before,.mira::after{content:"";position:absolute;background:rgba(224,176,74,.7)}
   .mira::before{left:50%;top:30%;bottom:30%;width:1px}
   .mira::after{top:50%;left:30%;right:30%;height:1px}
+  .mira .punto-laser{position:absolute;left:50%;top:50%;width:8px;height:8px;border-radius:50%;
+    background:#ff2d2d;box-shadow:0 0 8px #ff2d2d;transform:translate(-50%,-50%)}
   .power{position:absolute;top:10px;right:10px;z-index:2;display:flex;align-items:center;gap:8px;
     background:rgba(0,0,0,.55);border:1px solid var(--edge);color:var(--ink);padding:6px 12px;
     border-radius:20px;cursor:pointer;font:inherit;font-size:13px}
@@ -72,20 +74,20 @@
 <body>
 <main class="panel">
 
-  <!-- Izquierda: movimiento -->
+  <!-- Izquierda: movimiento (Stepper X: Izq/Der | Servo Y: Arr/Aba) -->
   <div class="cruceta" role="group" aria-label="Movimiento">
-    <button class="dir" data-d="up" aria-label="Arriba"><span>UP</span></button>
-    <button class="dir" data-d="left" aria-label="Izquierda"><span>LEFT</span></button>
-    <button class="dir" data-d="right" aria-label="Derecha"><span>RIGHT</span></button>
-    <button class="dir" data-d="down" aria-label="Abajo"><span>DOWN</span></button>
+    <button class="dir" data-d="up" aria-label="Arriba (Servo Y)"><span>UP</span></button>
+    <button class="dir" data-d="left" aria-label="Izquierda (Stepper X)"><span>LEFT</span></button>
+    <button class="dir" data-d="right" aria-label="Derecha (Stepper X)"><span>RIGHT</span></button>
+    <button class="dir" data-d="down" aria-label="Abajo (Servo Y)"><span>DOWN</span></button>
   </div>
 
-  <!-- Centro: cámara -->
+  <!-- Centro: webcam + mira láser central -->
   <section class="camara" id="camara">
-    <button class="power" id="power"><i></i><span>Cámara</span></button>
-    <img id="videoStream" alt="Transmisión Camo" />
-    <div class="mira"></div>
-    <p class="msg" id="msg">Cámara apagada</p>
+    <button class="power" id="power"><i></i><span>Webcam</span></button>
+    <img id="videoStream" alt="Transmisión Webcam en vivo" />
+    <div class="mira"><span class="punto-laser"></span></div>
+    <p class="msg" id="msg">Webcam apagada</p>
   </section>
 
   <!-- Derecha: modos y acciones -->
@@ -113,7 +115,7 @@
   // CONFIGURACIÓN: Reemplaza esta URL con la que te dé Cloudflare Tunnel
   // Ejemplo: "https://ejemplo-random.trycloudflare.com" (sin barra al final)
   // ====================================================================
-  const SERVER_URL = "https://lowest-offers-kills-view.trycloudflare.com";
+  const SERVER_URL = "https://conditional-chances-active-arena.trycloudflare.com";
 
   // Envío de comandos al ESP32 a través de Python
   async function enviarComando(comando){
@@ -184,26 +186,41 @@
   $("manual").onclick = () => setModo("manual");
   $("auto").onclick = () => setModo("auto");
 
-  // Movimiento (Cruceta)
+  // Movimiento continuo (Cruceta: Stepper X + Servo Y)
   let repetir = null, presionado = false;
-  function parar(){ presionado = false; clearInterval(repetir); repetir = null; }
+  function parar(enviarStop = false){
+    const estabaActivo = presionado;
+    presionado = false;
+    clearInterval(repetir);
+    repetir = null;
+    if(enviarStop && estabaActivo && modo === "manual"){
+      enviarComando("stop");
+    }
+  }
   document.querySelectorAll(".dir").forEach(b => {
     b.addEventListener("pointerdown", async e => {
-      e.preventDefault(); parar(); presionado = true;
+      e.preventDefault(); parar(false); presionado = true;
       const ok = await enviarComando(b.dataset.d);
       if(ok && presionado) repetir = setInterval(() => enviarComando(b.dataset.d), 120);
     });
-    ["pointerup","pointerleave","pointercancel"].forEach(ev => b.addEventListener(ev, parar));
+    ["pointerup","pointerleave","pointercancel"].forEach(ev => b.addEventListener(ev, () => parar(true)));
   });
 
   // Flechas del teclado
   const teclas = {ArrowUp:"up",ArrowDown:"down",ArrowLeft:"left",ArrowRight:"right"};
+  let teclaActiva = null;
   addEventListener("keydown", e => {
     const d = teclas[e.key];
     if(d && modo === "manual"){
       e.preventDefault();
       const b = document.querySelector(`.dir[data-d="${d}"]`);
-      if(b){ b.classList.add("pres"); enviarComando(d); }
+      if(b) b.classList.add("pres");
+      if(teclaActiva !== d){
+        teclaActiva = d;
+        enviarComando(d);
+        clearInterval(repetir);
+        repetir = setInterval(() => enviarComando(d), 120);
+      }
     }
   });
   addEventListener("keyup", e => {
@@ -211,6 +228,12 @@
     if(d){
       const b = document.querySelector(`.dir[data-d="${d}"]`);
       if(b) b.classList.remove("pres");
+      if(teclaActiva === d){
+        teclaActiva = null;
+        clearInterval(repetir);
+        repetir = null;
+        if(modo === "manual") enviarComando("stop");
+      }
     }
   });
 
